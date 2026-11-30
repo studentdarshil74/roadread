@@ -43,6 +43,15 @@ async def lifespan(app: FastAPI):
 # Create the main app without a prefix
 app = FastAPI(lifespan=lifespan)
 
+@app.get("/")
+@app.head("/")
+async def app_root():
+    return {"status": "ok", "service": "roadread-backend"}
+
+@app.get("/healthz")
+async def healthz():
+    return {"status": "healthy"}
+
 # Create a router with the /api prefix
 api_router = APIRouter(prefix="/api")
 
