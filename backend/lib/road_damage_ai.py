@@ -168,6 +168,105 @@ def _inside_road_surface(
     return bool(roi.size and np.mean(roi) >= 0.01)
 
 
+def _predict_damage_opencv(image: np.ndarray, road_mask: np.ndarray | None = None) -> list[dict]:
+    """Lightweight OpenCV road-distress detector for low-memory hosts (e.g. Render 512MB free tier).
+
+    Avoids importing PyTorch/Ultralytics (~500MB+ RAM) while detecting dark pothole depressions
+    (D40) and high-density cracking clusters (D20/D00/D10) within the road surface.
+    """
+    import cv2
+
+    h, w = image.shape[:2]
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    blur = cv2.GaussianBlur(gray, (5, 5), 0)
+
+    # Build valid search mask (road_mask if provided and meaningful, else lower 65% road zone)
+    if road_mask is not None and road_mask.shape == (h, w) and np.mean(road_mask > 0) > 0.05:
+        roi_mask = (road_mask > 0).astype(np.uint8) * 255
+    else:
+        roi_mask = np.zeros((h, w), dtype=np.uint8)
+        roi_mask[int(h * 0.35):int(h * 0.96), int(w * 0.05):int(w * 0.95)] = 255
+
+    detections: list[dict] = []
+    frame_area = max(1, w * h)
+
+    # 1. Dark depression / pothole detection via morphological black-hat
+    ksize = max(15, (min(w, h) // 28) | 1)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (ksize, ksize))
+    blackhat = cv2.morphologyEx(blur, cv2.MORPH_BLACKHAT, kernel)
+    blackhat = cv2.bitwise_and(blackhat, roi_mask)
+
+    mean_bh, std_bh = float(np.mean(blackhat)), float(np.std(blackhat))
+    thresh_val = max(18.0, mean_bh + 2.2 * std_bh)
+    _, bh_bin = cv2.threshold(blackhat, thresh_val, 255, cv2.THRESH_BINARY)
+    bh_bin = cv2.morphologyEx(bh_bin, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
+
+    contours, _ = cv2.findContours(bh_bin, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    for cnt in contours:
+        x, y, bw, bh = cv2.boundingRect(cnt)
+        area_ratio = (bw * bh) / frame_area
+        if area_ratio < 0.0012 or area_ratio > 0.18:
+            continue
+        if bw < 16 or bh < 12 or max(bw / max(bh, 1), bh / max(bw, 1)) > 5.0:
+            continue
+        patch = blackhat[y:y + bh, x:x + bw]
+        peak = float(np.percentile(patch, 90)) if patch.size else 0.0
+        conf = float(np.clip(48.0 + (peak / max(thresh_val, 1.0)) * 22.0, 45.0, 92.0))
+        detections.append({
+            "code": "D40",
+            "label": CLASS_NAMES["D40"],
+            "confidence": round(conf, 1),
+            "x1": x,
+            "y1": y,
+            "x2": x + bw,
+            "y2": y + bh,
+        })
+
+    # 2. Cracking clusters via Canny edges
+    edges = cv2.Canny(blur, 55, 145)
+    edges = cv2.bitwise_and(edges, roi_mask)
+    dilated = cv2.dilate(edges, np.ones((5, 5), np.uint8), iterations=2)
+    c_contours, _ = cv2.findContours(dilated, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    for cnt in c_contours:
+        x, y, bw, bh = cv2.boundingRect(cnt)
+        area_ratio = (bw * bh) / frame_area
+        if area_ratio < 0.0025 or area_ratio > 0.20:
+            continue
+        if bw < 24 or bh < 20:
+            continue
+        edge_density = float(np.mean(edges[y:y + bh, x:x + bw] > 0))
+        if edge_density < 0.06:
+            continue
+        # Skip if heavily overlapping an already-detected pothole
+        overlaps = any(
+            max(0, min(x + bw, d["x2"]) - max(x, d["x1"]))
+            * max(0, min(y + bh, d["y2"]) - max(y, d["y1"]))
+            > 0.4 * bw * bh
+            for d in detections
+        )
+        if overlaps:
+            continue
+        if bh > bw * 1.45:
+            code = "D00"
+        elif bw > bh * 1.45:
+            code = "D10"
+        else:
+            code = "D20"
+        conf = float(np.clip(42.0 + edge_density * 180.0, 42.0, 86.0))
+        detections.append({
+            "code": code,
+            "label": CLASS_NAMES[code],
+            "confidence": round(conf, 1),
+            "x1": x,
+            "y1": y,
+            "x2": x + bw,
+            "y2": y + bh,
+        })
+
+    detections.sort(key=lambda d: d["confidence"], reverse=True)
+    return detections[:8]
+
+
 def predict_damage(image: np.ndarray, road_mask: np.ndarray | None = None) -> list[dict]:
     """Execute road damage detection on a single image.
     
@@ -183,6 +282,11 @@ def predict_damage(image: np.ndarray, road_mask: np.ndarray | None = None) -> li
     mode = os.getenv("ROAD_DAMAGE_FILTER", "off").lower()
     if mode not in {"off", "adaptive"}:
         raise ValueError("ROAD_DAMAGE_FILTER must be 'off' or 'adaptive'")
+
+    # On Render's 512MB free tier, PyTorch/Ultralytics exceeds RAM and causes 502 OOM kills.
+    # Use fast OpenCV distress detection automatically unless ROAD_DAMAGE_FORCE_YOLO=1.
+    if os.getenv("RENDER") and os.getenv("ROAD_DAMAGE_FORCE_YOLO") != "1":
+        return _predict_damage_opencv(image, road_mask=road_mask)
 
     model = _ensure_model()
 
