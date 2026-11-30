@@ -193,23 +193,37 @@ def predict_damage(image: np.ndarray, road_mask: np.ndarray | None = None) -> li
     if any(not 0 <= value <= 1 for value in thresholds.values()):
         raise ValueError("Class thresholds must be between 0.0 and 1.0")
 
-    # Set default imgsz: 640 for ONNX exports, 960 for PyTorch
-    default_imgsz = "640" if str(MODEL_PATH).lower().endswith(".onnx") else "960"
+    # Set default imgsz: 416 on low-memory Render free tier, 640 for ONNX, 960 for local PyTorch
+    if os.getenv("RENDER"):
+        default_imgsz = "416"
+    elif str(MODEL_PATH).lower().endswith(".onnx"):
+        default_imgsz = "640"
+    else:
+        default_imgsz = "960"
     imgsz = int(os.getenv("ROAD_DAMAGE_IMGSZ", default_imgsz))
     conf_floor = min(float(os.getenv("ROAD_DAMAGE_CONF", "0.10")), min(thresholds.values()))
     iou_thresh = float(os.getenv("ROAD_DAMAGE_IOU", "0.45"))
     max_det = int(os.getenv("ROAD_DAMAGE_MAX_DET", "300"))
 
     with _INFERENCE_LOCK:
-        results = model.predict(
-            source=image,
-            imgsz=imgsz,
-            conf=conf_floor,
-            iou=iou_thresh,
-            max_det=max_det,
-            verbose=False,
-            device="cpu",
-        )
+        import gc
+        try:
+            import torch
+            if os.getenv("RENDER"):
+                torch.set_num_threads(1)
+            with torch.no_grad():
+                results = model.predict(
+                    source=image,
+                    imgsz=imgsz,
+                    conf=conf_floor,
+                    iou=iou_thresh,
+                    max_det=max_det,
+                    verbose=False,
+                    device="cpu",
+                )
+        finally:
+            if os.getenv("RENDER"):
+                gc.collect()
 
     if not results or results[0].boxes is None:
         return []

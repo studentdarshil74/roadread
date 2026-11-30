@@ -373,6 +373,10 @@ def analyze_image(contents: bytes, reference_width_m: float | None = None) -> di
     img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
     if img is None:
         raise ValueError("Could not decode image")
+    h, w = img.shape[:2]
+    if w > 1280:
+        scale = 1280.0 / w
+        img = cv2.resize(img, (1280, max(1, int(round(h * scale)))), interpolation=cv2.INTER_AREA)
     return _analyze_frame(img, reference_width_m=reference_width_m)
 
 
