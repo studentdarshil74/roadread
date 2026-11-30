@@ -120,21 +120,63 @@ async def seed_if_empty() -> None:
             await db.projects.insert_many(SEED_PROJECTS)
             logger.info("seed_if_empty: inserted %d demo projects", len(SEED_PROJECTS))
 
-        # Seed video_analysis for demo projects if missing
-        if await db.video_analysis.count_documents({"project_id": UDUPI_ID}) == 0:
-            await db.video_analysis.update_one(
-                {"project_id": UDUPI_ID},
-                {"$set": {
-                    "project_id": UDUPI_ID,
-                    "result": DEFAULT_VIDEO,
-                    "estimatedDistanceKm": 18.4,
-                    "detectionConfidence": 87.0,
-                    "maxDetectionConfidence": 87.0,
-                    "boundaryConfidence": 94.2,
-                    "widthStability": 94.2,
-                }},
-                upsert=True
-            )
-            logger.info("seed_if_empty: seeded video_analysis for %s", UDUPI_ID)
+        # Seed video_analysis for all demo projects if missing
+        demo_analyses = [
+            (UDUPI_ID, DEFAULT_VIDEO, 18.4, 87.0, 94.2),
+            (
+                "project-nh66",
+                {
+                    **DEFAULT_VIDEO,
+                    "duration": "00:14:12",
+                    "analyzedFrames": 25560,
+                    "activeMeasurements": {"roadWidth": 14.0, "leftLane": 7.0, "kerbToKerb": 15.1, "confidence": 96.4, "quality": 94.8, "frame": 18240},
+                    "boxes": [
+                        {"x": 42.0, "y": 64.0, "width": 7.0, "height": 5.0, "label": "Longitudinal crack", "severity": "low", "confidence": 81.2},
+                    ],
+                    "points": [
+                        {"x": 45.5, "y": 66.5, "label": "Longitudinal crack"},
+                    ],
+                },
+                42.8,
+                81.2,
+                96.4,
+            ),
+            (
+                "project-airport",
+                {
+                    **DEFAULT_VIDEO,
+                    "duration": "00:05:40",
+                    "analyzedFrames": 10200,
+                    "activeMeasurements": {"roadWidth": 7.4, "leftLane": 3.7, "kerbToKerb": 8.0, "confidence": 91.8, "quality": 83.5, "frame": 6120},
+                    "boxes": [
+                        {"x": 34.0, "y": 58.0, "width": 9.5, "height": 8.0, "label": "Pothole", "severity": "medium", "confidence": 86.4},
+                        {"x": 58.0, "y": 66.0, "width": 12.0, "height": 7.5, "label": "Alligator crack", "severity": "medium", "confidence": 83.1},
+                    ],
+                    "points": [
+                        {"x": 38.7, "y": 62.0, "label": "Pothole"},
+                        {"x": 64.0, "y": 69.7, "label": "Alligator crack"},
+                    ],
+                },
+                9.6,
+                86.4,
+                91.8,
+            ),
+        ]
+        for pid, video_res, dist_km, det_conf, bnd_conf in demo_analyses:
+            if await db.video_analysis.count_documents({"project_id": pid}) == 0:
+                await db.video_analysis.update_one(
+                    {"project_id": pid},
+                    {"$set": {
+                        "project_id": pid,
+                        "result": video_res,
+                        "estimatedDistanceKm": dist_km,
+                        "detectionConfidence": det_conf,
+                        "maxDetectionConfidence": det_conf,
+                        "boundaryConfidence": bnd_conf,
+                        "widthStability": bnd_conf,
+                    }},
+                    upsert=True,
+                )
+                logger.info("seed_if_empty: seeded video_analysis for %s", pid)
     except Exception:  # never block boot on seeding
         logger.exception("seed_if_empty failed")
