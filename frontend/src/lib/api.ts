@@ -2,7 +2,7 @@
 // (or local "/api" in dev), and can be overridden via VITE_API_URL in Vercel.
 export const BASE =
   (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/+$/, "") ||
-  (import.meta.env.DEV ? "/api" : "https://roadread-backend.onrender.com/api");
+  (import.meta.env.DEV ? "/api" : "https://roadread.onrender.com/api");
 // Fields are declared, not constructor parameter properties: tsconfig sets
 // erasableSyntaxOnly, which rejects `constructor(readonly status: number)`.
 export class ApiError extends Error {
