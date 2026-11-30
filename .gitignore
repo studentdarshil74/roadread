@@ -1,0 +1,57 @@
+# Dependencies
+node_modules/
+backend/venv/
+backend/.venv/
+.venv/
+venv/
+
+# Environment variables & secrets
+.env
+.env.local
+.env.*.local
+backend/.env
+
+# Python cache & bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+backend/__pycache__/
+backend/*/__pycache__/
+backend/*/*/__pycache__/
+.pytest_cache/
+
+# Build outputs
+dist/
+frontend/dist/
+build/
+*.egg-info/
+
+# User uploads & ephemeral media
+backend/uploads/*
+!backend/uploads/.gitkeep
+
+# macOS & OS artifacts
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# IDE & Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Temporary files
+*.download
+*.tmp
+.emergent/
+diagnostics/
+backend/diagnostics*/
+rdd2022_*/
+runs/
